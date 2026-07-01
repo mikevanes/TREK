@@ -14,6 +14,7 @@ import { useAuthStore } from '../../store/authStore'
 import { useResizablePanels } from '../../hooks/useResizablePanels'
 import { useTripWebSocket } from '../../hooks/useTripWebSocket'
 import { useRouteCalculation } from '../../hooks/useRouteCalculation'
+import { isDayRoutable } from '../../utils/dayOrder'
 import { usePlaceSelection } from '../../hooks/usePlaceSelection'
 import { usePlannerHistory } from '../../hooks/usePlannerHistory'
 import { useAirtrailConnection } from '../../hooks/useAirtrailConnection'
@@ -158,9 +159,10 @@ export function useTripPlanner() {
   const [showTransportModal, setShowTransportModal] = useState<boolean>(false)
   const [editingTransport, setEditingTransport] = useState<Reservation | null>(null)
   const [transportModalDayId, setTransportModalDayId] = useState<number | null>(null)
-  // Manual route planning: off by default, toggled from the day-plan footer. Mode
-  // (driving/walking) is per-session and selects which travel time the connectors show.
-  const [routeShown, setRouteShown] = useState(false)
+  // Manual route planning: the set of days whose route is shown, toggled per-day from
+  // the day-plan footer (independent of which day is selected). Mode (driving/walking) is
+  // per-session and selects which travel time the connectors show.
+  const [routeDayIds, setRouteDayIds] = useState<Set<number>>(new Set())
   const [routeProfile, setRouteProfile] = useState<'driving' | 'walking'>('driving')
   const [fitKey, setFitKey] = useState<number>(0)
   const initialFitTripId = useRef<number | null>(null)
@@ -289,15 +291,33 @@ export function useTripPlanner() {
     })
   }, [places, mapCategoryFilter, mapPlacesFilter, assignments, expandedDayIds])
 
-  const { route, routeSegments, routeInfo, setRoute, setRouteInfo, updateRouteForDay } = useRouteCalculation({ assignments } as any, selectedDayId, routeShown, routeProfile, tripAccommodations)
+  const { route, routeSegments, setRoute, refreshRoutes } = useRouteCalculation({ assignments } as any, routeDayIds, routeProfile, tripAccommodations)
+
+  // Toggle a single day's route on/off. Independent of the selected day, so clicking
+  // Route on day X always affects day X — and several days can be shown at once.
+  const toggleRouteDay = useCallback((dayId: number) => {
+    setRouteDayIds(prev => {
+      const next = new Set(prev)
+      if (next.has(dayId)) next.delete(dayId); else next.add(dayId)
+      return next
+    })
+  }, [])
+
+  // "All routes" toolbar toggle: fill the set with every routable day, or clear it.
+  const setAllRoutesShown = useCallback((on: boolean) => {
+    if (!on) { setRouteDayIds(new Set()); return }
+    const ids = days
+      .filter(d => isDayRoutable(d, days, assignments, tripAccommodations, settings.optimize_from_accommodation))
+      .map(d => d.id)
+    setRouteDayIds(new Set(ids))
+  }, [days, assignments, tripAccommodations, settings.optimize_from_accommodation])
 
   const handleSelectDay = useCallback((dayId: number | null, skipFit?: boolean) => {
     const changed = dayId !== selectedDayId
     tripActions.setSelectedDay(dayId)
     if (changed && !skipFit) setFitKey(k => k + 1)
     setMobileSidebarOpen(null)
-    updateRouteForDay(dayId)
-  }, [updateRouteForDay, selectedDayId])
+  }, [selectedDayId])
 
   const handlePlaceClick = useCallback((placeId: number | null, assignmentId?: number | null) => {
     if (assignmentId) {
@@ -448,7 +468,7 @@ export function useTripPlanner() {
     try {
       await tripActions.deletePlace(tripId, deletePlaceId)
       if (selectedPlaceId === deletePlaceId) setSelectedPlaceId(null)
-      updateRouteForDay(selectedDayId)
+      refreshRoutes()
       toast.success(t('trip.toast.placeDeleted'))
       if (capturedPlace) {
         pushUndo(t('undo.deletePlace'), async () => {
@@ -467,7 +487,7 @@ export function useTripPlanner() {
         })
       }
     } catch (err: unknown) { toast.error(err instanceof Error ? err.message : t('common.unknownError')) }
-  }, [deletePlaceId, tripId, toast, selectedPlaceId, selectedDayId, updateRouteForDay, pushUndo])
+  }, [deletePlaceId, tripId, toast, selectedPlaceId, selectedDayId, refreshRoutes, pushUndo])
 
   const confirmDeletePlaces = useCallback(async (ids?: number[]) => {
     const targetIds = ids ?? deletePlaceIds
@@ -481,7 +501,7 @@ export function useTripPlanner() {
       await tripActions.deletePlacesMany(tripId, targetIds)
       if (selectedPlaceId != null && targetIds.includes(selectedPlaceId)) setSelectedPlaceId(null)
       if (!ids) setDeletePlaceIds(null)
-      updateRouteForDay(selectedDayId)
+      refreshRoutes()
       toast.success(t('trip.toast.placesDeleted', { count: capturedPlaces.length }))
       if (capturedPlaces.length > 0) {
         pushUndo(t('undo.deletePlaces'), async () => {
@@ -498,7 +518,7 @@ export function useTripPlanner() {
         })
       }
     } catch (err: unknown) { toast.error(err instanceof Error ? err.message : t('common.unknownError')) }
-  }, [deletePlaceIds, tripId, toast, selectedPlaceId, selectedDayId, updateRouteForDay, pushUndo])
+  }, [deletePlaceIds, tripId, toast, selectedPlaceId, selectedDayId, refreshRoutes, pushUndo])
 
   const handleAssignToDay = useCallback(async (placeId: number, dayId?: number, position?: number) => {
     const target = dayId || selectedDayId
@@ -506,7 +526,7 @@ export function useTripPlanner() {
     try {
       const assignment = await tripActions.assignPlaceToDay(tripId, target, placeId, position)
       toast.success(t('trip.toast.assignedToDay'))
-      updateRouteForDay(target)
+      refreshRoutes()
       if (assignment?.id) {
         const capturedAssignmentId = assignment.id
         const capturedTarget = target
@@ -515,7 +535,7 @@ export function useTripPlanner() {
         })
       }
     } catch (err: unknown) { toast.error(err instanceof Error ? err.message : t('common.unknownError')) }
-  }, [selectedDayId, tripId, toast, updateRouteForDay, pushUndo])
+  }, [selectedDayId, tripId, toast, refreshRoutes, pushUndo])
 
   const handleRemoveAssignment = useCallback(async (dayId: number, assignmentId: number) => {
     const state = useTripStore.getState()
@@ -524,7 +544,7 @@ export function useTripPlanner() {
     const capturedOrderIndex = capturedAssignment?.order_index ?? 0
     try {
       await tripActions.removeAssignment(tripId, dayId, assignmentId)
-      updateRouteForDay(dayId)
+      refreshRoutes()
       if (capturedPlaceId != null) {
         const capturedDayId = dayId
         const capturedPos = capturedOrderIndex
@@ -534,7 +554,7 @@ export function useTripPlanner() {
       }
     }
     catch (err: unknown) { toast.error(err instanceof Error ? err.message : t('common.unknownError')) }
-  }, [tripId, toast, updateRouteForDay, pushUndo])
+  }, [tripId, toast, refreshRoutes, pushUndo])
 
   const handleReorder = useCallback((dayId: number, orderedIds: number[]) => {
     const prevIds = (useTripStore.getState().assignments[String(dayId)] || [])
@@ -549,10 +569,10 @@ export function useTripPlanner() {
           })
         })
         .catch(err => toast.error(err instanceof Error ? err.message : t('trip.toast.reorderError')))
-      updateRouteForDay(dayId)
+      refreshRoutes()
     }
     catch { toast.error(t('trip.toast.reorderError')) }
-  }, [tripId, toast, pushUndo, updateRouteForDay])
+  }, [tripId, toast, pushUndo, refreshRoutes])
 
   const handleUpdateDayTitle = useCallback(async (dayId, title) => {
     try { await tripActions.updateDayTitle(tripId, dayId, title) }
@@ -693,13 +713,13 @@ export function useTripPlanner() {
     bookingForAssignmentId, setBookingForAssignmentId,
     showTransportModal, setShowTransportModal, editingTransport, setEditingTransport,
     transportModalDayId, setTransportModalDayId,
-    routeShown, setRouteShown, routeProfile, setRouteProfile, fitKey, setFitKey,
+    routeDayIds, toggleRouteDay, setAllRoutesShown, routeProfile, setRouteProfile, fitKey, setFitKey,
     mobileSidebarOpen, setMobileSidebarOpen, mobilePlanScrollTopRef, mobilePlacesScrollTopRef,
     deletePlaceId, setDeletePlaceId, deletePlaceIds, setDeletePlaceIds,
     visibleConnections, setVisibleConnections, toggleConnection, mapTransportDetail, setMapTransportDetail,
     isMobile, mapCategoryFilter, setMapCategoryFilter, mapPlacesFilter, setMapPlacesFilter,
     expandedDayIds, setExpandedDayIds, mapPlaces,
-    route, routeSegments, routeInfo, setRoute, setRouteInfo, updateRouteForDay,
+    route, routeSegments, setRoute, refreshRoutes,
     handleSelectDay, handlePlaceClick, handleMarkerClick, handleMapClick, handleMapContextMenu, openAddPlaceFromPoi,
     handleSavePlace, openPlaceEditor, handleDeletePlace, confirmDeletePlace, confirmDeletePlaces,
     handleAssignToDay, handleRemoveAssignment, handleReorder, handleReorderDays, handleAddDay, handleUpdateDayTitle,

@@ -5,7 +5,7 @@ declare global { interface Window { __dragData: DragDataPayload | null } }
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react'
 import { ChevronDown, ChevronRight, ChevronUp, Navigation, RotateCcw, ExternalLink, Clock, Pencil, GripVertical, Ticket, Plus, FileText, Trash2, Car, Lock, Hotel, Footprints, Route as RouteIcon } from 'lucide-react'
 import { assignmentsApi, reservationsApi } from '../../api/client'
-import { calculateRoute, calculateRouteWithLegs, optimizeRoute, generateGoogleMapsUrl } from '../Map/RouteCalculator'
+import { calculateRouteWithLegs, optimizeRoute, generateGoogleMapsUrl } from '../Map/RouteCalculator'
 import PlaceAvatar from '../shared/PlaceAvatar'
 import ConfirmDialog from '../shared/ConfirmDialog'
 import { useContextMenu, ContextMenu } from '../shared/ContextMenu'
@@ -18,7 +18,7 @@ import { useTripStore } from '../../store/tripStore'
 import { useCanDo } from '../../store/permissionsStore'
 import { useSettingsStore } from '../../store/settingsStore'
 import { useTranslation } from '../../i18n'
-import { isDayInAccommodationRange, getAccommodationAnchors, getDayBookendHotels } from '../../utils/dayOrder'
+import { isDayInAccommodationRange, getAccommodationAnchors, getDayBookendHotels, isDayRoutable } from '../../utils/dayOrder'
 import {
   TRANSPORT_TYPES, parseTimeToMinutes, getSpanPhase, getDisplayTimeForDay, getTransportRouteEndpoints,
   getTransportForDay as _getTransportForDay, getMergedItems as _getMergedItems,
@@ -27,15 +27,21 @@ import {
 import { formatDate, formatTime, dayTotalCost, splitReservationDateTime } from '../../utils/formatters'
 import { useDayNotes } from '../../hooks/useDayNotes'
 import { RES_ICONS, getNoteIcon } from './DayPlanSidebar.constants'
-import { RouteConnector, HotelRouteConnector } from './DayPlanSidebarRouteConnector'
+import { RouteConnector, HotelRouteConnector, TransferRouteConnector } from './DayPlanSidebarRouteConnector'
 import { MobileAddPlaceButton } from './DayPlanSidebarMobileAddPlaceButton'
 import { DayPlanSidebarToolbar } from './DayPlanSidebarToolbar'
 import { DayPlanSidebarNoteModal } from './DayPlanSidebarNoteModal'
 import { DayPlanSidebarTimeConfirmModal } from './DayPlanSidebarTimeConfirmModal'
 import { DayPlanSidebarTransportDetailModal } from './DayPlanSidebarTransportDetailModal'
 import { DayPlanSidebarFooter } from './DayPlanSidebarFooter'
-import type { Trip, Day, Place, Category, Assignment, Accommodation, Reservation, AssignmentsMap, RouteResult, RouteSegment, DayNote } from '../../types'
+import type { Trip, Day, Place, Category, Assignment, Accommodation, Reservation, AssignmentsMap, RouteSegment, DayNote } from '../../types'
 import { getGoogleMapsUrlForPlace } from './placeGoogleMaps'
+
+// Stable defaults so an unset routeDayIds prop / a day with no computed legs doesn't
+// create fresh objects each render.
+const EMPTY_ROUTE_DAYS: Set<number> = new Set()
+const EMPTY_LEGS: Record<number, RouteSegment> = {}
+const EMPTY_HOTEL_LEGS: { top?: { seg: RouteSegment; name: string }; bottom?: { seg: RouteSegment; name: string }; transfer?: { seg: RouteSegment; fromName: string; toName: string } } = {}
 
 interface DayPlanSidebarProps {
   tripId: number
@@ -55,7 +61,6 @@ interface DayPlanSidebarProps {
   onReorderDays?: (orderedIds: number[]) => void
   onAddDay?: (position?: number) => void
   onUpdateDayTitle: (dayId: number, title: string) => void
-  onRouteCalculated: (route: RouteResult | null) => void
   onAssignToDay: (placeId: number, dayId: number, position?: number) => void
   onRemoveAssignment: (dayId: number, assignmentId: number) => void
   onEditPlace: (place: Place, assignmentId?: number) => void
@@ -67,9 +72,12 @@ interface DayPlanSidebarProps {
   onExternalTransportDetailHandled?: () => void
   onAddReservation: (dayId: number) => void
   onNavigateToFiles?: () => void
-  routeShown?: boolean
+  /** Set of day IDs whose route is currently shown (toggled independently of selection). */
+  routeDayIds?: Set<number>
   routeProfile?: 'driving' | 'walking'
-  onToggleRoute?: () => void
+  onToggleRoute?: (dayId: number) => void
+  /** Toolbar "all routes" toggle: show every routable day's route, or clear them all. */
+  onToggleAllRoutes?: (on: boolean) => void
   onSetRouteProfile?: (profile: 'driving' | 'walking') => void
   onAddPlace?: () => void
   onAddPlaceToDay?: (placeId: number, dayId: number) => void
@@ -101,7 +109,7 @@ function useDayPlanSidebar(props: DayPlanSidebarProps) {
   trip, days, places, categories, assignments,
   selectedDayId, selectedPlaceId, selectedAssignmentId,
   onSelectDay, onPlaceClick, onDayDetail, accommodations = [],
-  onReorder, onReorderDays, onAddDay, onUpdateDayTitle, onRouteCalculated,
+  onReorder, onReorderDays, onAddDay, onUpdateDayTitle,
   onAssignToDay, onRemoveAssignment, onEditPlace, onDeletePlace,
   reservations = [],
   visibleConnectionIds = [],
@@ -112,9 +120,10 @@ function useDayPlanSidebar(props: DayPlanSidebarProps) {
   onAddPlace,
   onAddPlaceToDay,
   onNavigateToFiles,
-  routeShown = false,
+  routeDayIds = EMPTY_ROUTE_DAYS,
   routeProfile = 'driving',
   onToggleRoute,
+  onToggleAllRoutes,
   onSetRouteProfile,
   onExpandedDaysChange,
   pushUndo,
@@ -151,9 +160,11 @@ function useDayPlanSidebar(props: DayPlanSidebarProps) {
   const [editingDayId, setEditingDayId] = useState(null)
   const [editTitle, setEditTitle] = useState('')
   const [isCalculating, setIsCalculating] = useState(false)
-  const [routeInfo, setRouteInfo] = useState(null)
-  const [routeLegs, setRouteLegs] = useState<Record<number, RouteSegment>>({})
-  const [hotelLegs, setHotelLegs] = useState<{ top?: { seg: RouteSegment; name: string }; bottom?: { seg: RouteSegment; name: string } }>({})
+  // Route leg data keyed by day id, so every day whose route is toggled on shows its own
+  // per-stop travel times, hotel bookends and total — not just the selected day.
+  const [routeInfoByDay, setRouteInfoByDay] = useState<Record<number, { distance: string; duration: string }>>({})
+  const [routeLegsByDay, setRouteLegsByDay] = useState<Record<number, Record<number, RouteSegment>>>({})
+  const [hotelLegsByDay, setHotelLegsByDay] = useState<Record<number, { top?: { seg: RouteSegment; name: string }; bottom?: { seg: RouteSegment; name: string }; transfer?: { seg: RouteSegment; fromName: string; toName: string } }>>({})
   const optimizeFromAccommodation = useSettingsStore(s => s.settings.optimize_from_accommodation)
   // Recompute the hotel/route legs when the user flips km↔mi so the connector
   // distances refresh instead of showing stale cached text (#1300).
@@ -380,101 +391,131 @@ function useDayPlanSidebar(props: DayPlanSidebarProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [days, assignments, dayNotes, reservations, transportPosVersion])
 
-  // Per-segment driving times for the selected day's connectors. Groups located
-  // places into runs (split at transports), one cached OSRM call per run, keyed by
-  // the start place's assignment id. Shares RouteCalculator's cache with the map.
+  // Per-segment driving times for the connectors of every day whose route is toggled on.
+  // For each active day it groups located places into runs (split at transports), makes one
+  // cached OSRM call per run (keyed by the start stop's id), plus the hotel bookend legs and
+  // a per-day total. Shares RouteCalculator's cache with the map.
+  const routeDayKey = useMemo(() => [...routeDayIds].sort((a, b) => a - b).join(','), [routeDayIds])
   useEffect(() => {
     if (legsAbortRef.current) legsAbortRef.current.abort()
-    if (!selectedDayId || !routeShown) { setRouteLegs({}); setHotelLegs({}); return }
-    const merged = mergedItemsMap[selectedDayId] || []
-    const runs: { id: number; lat: number; lng: number }[][] = []
-    let cur: { id: number; lat: number; lng: number }[] = []
-    for (const it of merged) {
-      if (it.type === 'place' && it.data.place?.lat && it.data.place?.lng) {
-        cur.push({ id: it.data.id, lat: it.data.place.lat, lng: it.data.place.lng })
-      } else if (it.type === 'transport') {
-        const r = it.data
-        const { from, to } = getTransportRouteEndpoints(r, selectedDayId)
-        if (from || to) {
-          // Located transport: route to its departure point, break the run (the
-          // flight/train itself isn't driven), and let its arrival start the next.
-          if (from) cur.push({ id: r.id, lat: from.lat, lng: from.lng })
-          if (cur.length >= 2) runs.push(cur)
-          cur = []
-          if (to) cur.push({ id: r.id, lat: to.lat, lng: to.lng })
-        } else if (cur.length > 0) {
-          // No location: ignore for routing, but attribute the through-leg to the
-          // booking so its distance/duration shows under it (purely cosmetic).
-          cur[cur.length - 1] = { ...cur[cur.length - 1], id: r.id }
+    if (routeDayIds.size === 0) { setRouteLegsByDay({}); setHotelLegsByDay({}); setRouteInfoByDay({}); return }
+    const hotelName = (a: Accommodation) => (a as any).place_name || (a as any).reservation_title || ''
+
+    // Build the runs + hotel-bookend intent for a single day (no OSRM calls yet).
+    const planDay = (dayId: number) => {
+      const merged = mergedItemsMap[dayId] || []
+      const runs: { id: number; lat: number; lng: number }[][] = []
+      let cur: { id: number; lat: number; lng: number }[] = []
+      for (const it of merged) {
+        if (it.type === 'place' && it.data.place?.lat && it.data.place?.lng) {
+          cur.push({ id: it.data.id, lat: it.data.place.lat, lng: it.data.place.lng })
+        } else if (it.type === 'transport') {
+          const r = it.data
+          const { from, to } = getTransportRouteEndpoints(r, dayId)
+          if (from || to) {
+            // Located transport: route to its departure point, break the run (the
+            // flight/train itself isn't driven), and let its arrival start the next.
+            if (from) cur.push({ id: r.id, lat: from.lat, lng: from.lng })
+            if (cur.length >= 2) runs.push(cur)
+            cur = []
+            if (to) cur.push({ id: r.id, lat: to.lat, lng: to.lng })
+          } else if (cur.length > 0) {
+            // No location: ignore for routing, but attribute the through-leg to the
+            // booking so its distance/duration shows under it (purely cosmetic).
+            cur[cur.length - 1] = { ...cur[cur.length - 1], id: r.id }
+          }
         }
       }
-    }
-    if (cur.length >= 2) runs.push(cur)
+      if (cur.length >= 2) runs.push(cur)
 
-    // Hotel bookend legs: the drive from the day's accommodation to the first located
-    // waypoint of the day (morning) and from the last one back to it (evening). Only when
-    // the "optimize from accommodation" setting is on and the day has a hotel.
-    const day = days.find(d => d.id === selectedDayId)
-    const bookends = day && optimizeFromAccommodation !== false
-      ? getDayBookendHotels(day, days, accommodations)
-      : null
-    const startHotel = bookends?.morning
-    const endHotel = bookends?.evening
-    const hotelName = (a: Accommodation) => (a as any).place_name || (a as any).reservation_title || ''
-    // Waypoints include transport endpoints (a car return, a taxi/train arrival), so the hotel
-    // legs connect even when the day starts or ends with a booking rather than a place. Track
-    // whether each is a place so we can skip a hotel↔transport leg that isn't real: on a day-1
-    // arrival the check-in hotel never drove to the departure airport (#1321).
-    const wayPts: { lat: number; lng: number; isPlace: boolean }[] = []
-    for (const it of merged) {
-      if (it.type === 'place' && it.data.place?.lat && it.data.place?.lng) {
-        wayPts.push({ lat: it.data.place.lat, lng: it.data.place.lng, isPlace: true })
-      } else if (it.type === 'transport') {
-        const { from, to } = getTransportRouteEndpoints(it.data, selectedDayId)
-        if (from) wayPts.push({ lat: from.lat, lng: from.lng, isPlace: false })
-        if (to) wayPts.push({ lat: to.lat, lng: to.lng, isPlace: false })
+      // Hotel bookend legs: the drive from the day's accommodation to the first located
+      // waypoint (morning) and from the last one back (evening). Only when the "optimize
+      // from accommodation" setting is on and the day has a hotel.
+      const day = days.find(d => d.id === dayId)
+      const bookends = day && optimizeFromAccommodation !== false
+        ? getDayBookendHotels(day, days, accommodations)
+        : null
+      const startHotel = bookends?.morning
+      const endHotel = bookends?.evening
+      // Waypoints include transport endpoints, so the hotel legs connect even when the day
+      // starts/ends with a booking. Track whether each is a place so we can skip a
+      // hotel↔transport leg that isn't real (#1321).
+      const wayPts: { lat: number; lng: number; isPlace: boolean }[] = []
+      for (const it of merged) {
+        if (it.type === 'place' && it.data.place?.lat && it.data.place?.lng) {
+          wayPts.push({ lat: it.data.place.lat, lng: it.data.place.lng, isPlace: true })
+        } else if (it.type === 'transport') {
+          const { from, to } = getTransportRouteEndpoints(it.data, dayId)
+          if (from) wayPts.push({ lat: from.lat, lng: from.lng, isPlace: false })
+          if (to) wayPts.push({ lat: to.lat, lng: to.lng, isPlace: false })
+        }
       }
+      const firstWay = wayPts[0]
+      const lastWay = wayPts[wayPts.length - 1]
+      const wantTop = !!(startHotel && firstWay && (firstWay.isPlace || bookends?.morningIsSleptHere))
+      const wantBottom = !!(endHotel && lastWay && (lastWay.isPlace || bookends?.eveningIsOvernight))
+      // Transfer day with no stops: check out of one located hotel and into a different one.
+      // No waypoints for the bookends to attach to, so draw a single hotel A → hotel B leg.
+      // Gated on the same provenance the map uses (slept in A, sleep in B tonight) so an
+      // arrival/departure fallback hotel (#1321) doesn't invent a leg.
+      const wantTransfer = wayPts.length === 0 &&
+        !!startHotel && !!endHotel && startHotel.place_lat != null && endHotel.place_lat != null &&
+        !!bookends?.morningIsSleptHere && !!bookends?.eveningIsOvernight &&
+        (startHotel.place_lat !== endHotel.place_lat || startHotel.place_lng !== endHotel.place_lng)
+      return { runs, startHotel, endHotel, firstWay, lastWay, wantTop, wantBottom, wantTransfer }
     }
-    const firstWay = wayPts[0]
-    const lastWay = wayPts[wayPts.length - 1]
-    const wantTop = !!(startHotel && firstWay && (firstWay.isPlace || bookends?.morningIsSleptHere))
-    const wantBottom = !!(endHotel && lastWay && (lastWay.isPlace || bookends?.eveningIsOvernight))
-
-    if (runs.length === 0 && !wantTop && !wantBottom) { setRouteLegs({}); setHotelLegs({}); return }
 
     const controller = new AbortController()
     legsAbortRef.current = controller
+    const legBetween = async (a: { lat: number; lng: number }, b: { lat: number; lng: number }): Promise<RouteSegment | undefined> => {
+      try {
+        const r = await calculateRouteWithLegs([a, b], { signal: controller.signal, profile: routeProfile })
+        return r.legs[0]
+      } catch { return undefined }
+    }
+    const fmtDist = (m: number) => distanceUnit === 'imperial' ? `${(m / 1609.344).toFixed(1)} mi` : `${(m / 1000).toFixed(1)} km`
+    const fmtDur = (s: number) => { const mins = Math.round(s / 60); return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m` }
+
     ;(async () => {
-      const map: Record<number, RouteSegment> = {}
-      for (const run of runs) {
-        try {
-          const r = await calculateRouteWithLegs(run.map(p => ({ lat: p.lat, lng: p.lng })), { signal: controller.signal, profile: routeProfile })
-          r.legs.forEach((leg, i) => { map[run[i].id] = leg })
-        } catch (err) {
-          if (err instanceof Error && err.name === 'AbortError') return
+      const legsByDay: Record<number, Record<number, RouteSegment>> = {}
+      const hotelByDay: Record<number, { top?: { seg: RouteSegment; name: string }; bottom?: { seg: RouteSegment; name: string }; transfer?: { seg: RouteSegment; fromName: string; toName: string } }> = {}
+      const infoByDay: Record<number, { distance: string; duration: string }> = {}
+      for (const dayId of routeDayIds) {
+        const { runs, startHotel, endHotel, firstWay, lastWay, wantTop, wantBottom, wantTransfer } = planDay(dayId)
+        if (runs.length === 0 && !wantTop && !wantBottom && !wantTransfer) continue
+        const map: Record<number, RouteSegment> = {}
+        let totalDist = 0
+        let totalDur = 0
+        for (const run of runs) {
+          try {
+            const r = await calculateRouteWithLegs(run.map(p => ({ lat: p.lat, lng: p.lng })), { signal: controller.signal, profile: routeProfile })
+            r.legs.forEach((leg, i) => { map[run[i].id] = leg })
+            totalDist += r.distance; totalDur += r.duration
+          } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') return
+          }
         }
+        const hotel: typeof hotelByDay[number] = {}
+        if (wantTransfer && startHotel && endHotel) {
+          const seg = await legBetween({ lat: startHotel.place_lat as number, lng: startHotel.place_lng as number }, { lat: endHotel.place_lat as number, lng: endHotel.place_lng as number })
+          if (seg) { hotel.transfer = { seg, fromName: hotelName(startHotel), toName: hotelName(endHotel) }; totalDist += seg.distance; totalDur += seg.duration }
+        }
+        if (wantTop && startHotel && firstWay) {
+          const seg = await legBetween({ lat: startHotel.place_lat as number, lng: startHotel.place_lng as number }, { lat: firstWay.lat, lng: firstWay.lng })
+          if (seg) { hotel.top = { seg, name: hotelName(startHotel) }; totalDist += seg.distance; totalDur += seg.duration }
+        }
+        if (wantBottom && endHotel && lastWay) {
+          const seg = await legBetween({ lat: lastWay.lat, lng: lastWay.lng }, { lat: endHotel.place_lat as number, lng: endHotel.place_lng as number })
+          if (seg) { hotel.bottom = { seg, name: hotelName(endHotel) }; totalDist += seg.distance; totalDur += seg.duration }
+        }
+        legsByDay[dayId] = map
+        hotelByDay[dayId] = hotel
+        if (totalDist > 0) infoByDay[dayId] = { distance: fmtDist(totalDist), duration: fmtDur(totalDur) }
       }
-
-      // One extra cached OSRM call per bookend; shares RouteCalculator's cache.
-      const legBetween = async (a: { lat: number; lng: number }, b: { lat: number; lng: number }): Promise<RouteSegment | undefined> => {
-        try {
-          const r = await calculateRouteWithLegs([a, b], { signal: controller.signal, profile: routeProfile })
-          return r.legs[0]
-        } catch { return undefined }
-      }
-      const hotel: { top?: { seg: RouteSegment; name: string }; bottom?: { seg: RouteSegment; name: string } } = {}
-      if (wantTop) {
-        const seg = await legBetween({ lat: startHotel!.place_lat as number, lng: startHotel!.place_lng as number }, { lat: firstWay.lat, lng: firstWay.lng })
-        if (seg) hotel.top = { seg, name: hotelName(startHotel!) }
-      }
-      if (wantBottom) {
-        const seg = await legBetween({ lat: lastWay.lat, lng: lastWay.lng }, { lat: endHotel!.place_lat as number, lng: endHotel!.place_lng as number })
-        if (seg) hotel.bottom = { seg, name: hotelName(endHotel!) }
-      }
-
-      if (!controller.signal.aborted) { setRouteLegs(map); setHotelLegs(hotel) }
+      if (!controller.signal.aborted) { setRouteLegsByDay(legsByDay); setHotelLegsByDay(hotelByDay); setRouteInfoByDay(infoByDay) }
     })()
-  }, [selectedDayId, routeShown, routeProfile, mergedItemsMap, accommodations, days, optimizeFromAccommodation, distanceUnit])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeDayKey, routeProfile, mergedItemsMap, accommodations, days, optimizeFromAccommodation, distanceUnit])
 
   const openAddNote = (dayId, e) => {
     e?.stopPropagation()
@@ -768,22 +809,6 @@ function useDayPlanSidebar(props: DayPlanSidebarProps) {
     await onUpdateDayTitle?.(dayId, editTitle.trim())
   }
 
-  const handleCalculateRoute = async () => {
-    if (!selectedDayId) return
-    const da = getDayAssignments(selectedDayId)
-    const waypoints = da.map(a => a.place).filter(p => p?.lat && p?.lng).map(p => ({ lat: p.lat, lng: p.lng }))
-    if (waypoints.length < 2) { toast.error(t('dayplan.toast.needTwoPlaces')); return }
-    setIsCalculating(true)
-    try {
-      const result = await calculateRoute(waypoints, 'walking')
-      // Luftlinien zwischen Wegpunkten anzeigen
-      const lineCoords = waypoints.map(p => [p.lat, p.lng] as [number, number])
-      setRouteInfo({ distance: result.distanceText, duration: result.durationText })
-      onRouteCalculated?.({ ...result, coordinates: lineCoords })
-    } catch { toast.error(t('dayplan.toast.routeError')) }
-    finally { setIsCalculating(false) }
-  }
-
   const toggleLock = (assignmentId) => {
     const prevLocked = new Set(lockedIds)
     setLockedIds(prev => {
@@ -924,7 +949,6 @@ function useDayPlanSidebar(props: DayPlanSidebarProps) {
     onReorderDays,
     onAddDay,
     onUpdateDayTitle,
-    onRouteCalculated,
     onAssignToDay,
     onRemoveAssignment,
     onEditPlace,
@@ -938,9 +962,10 @@ function useDayPlanSidebar(props: DayPlanSidebarProps) {
     onAddPlace,
     onAddPlaceToDay,
     onNavigateToFiles,
-    routeShown,
+    routeDayIds,
     routeProfile,
     onToggleRoute,
+    onToggleAllRoutes,
     onSetRouteProfile,
     onExpandedDaysChange,
     pushUndo,
@@ -984,12 +1009,9 @@ function useDayPlanSidebar(props: DayPlanSidebarProps) {
     setEditTitle,
     isCalculating,
     setIsCalculating,
-    routeInfo,
-    setRouteInfo,
-    routeLegs,
-    setRouteLegs,
-    hotelLegs,
-    setHotelLegs,
+    routeInfoByDay,
+    routeLegsByDay,
+    hotelLegsByDay,
     legsAbortRef,
     draggingId,
     setDraggingId,
@@ -1042,7 +1064,6 @@ function useDayPlanSidebar(props: DayPlanSidebarProps) {
     confirmTimeRemoval,
     startEditTitle,
     saveTitle,
-    handleCalculateRoute,
     toggleLock,
     handleOptimize,
     handleDropOnDay,
@@ -1076,7 +1097,6 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
     onReorderDays,
     onAddDay,
     onUpdateDayTitle,
-    onRouteCalculated,
     onAssignToDay,
     onRemoveAssignment,
     onEditPlace,
@@ -1090,9 +1110,10 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
     onAddPlace,
     onAddPlaceToDay,
     onNavigateToFiles,
-    routeShown,
+    routeDayIds,
     routeProfile,
     onToggleRoute,
+    onToggleAllRoutes,
     onSetRouteProfile,
     onExpandedDaysChange,
     pushUndo,
@@ -1136,12 +1157,9 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
     setEditTitle,
     isCalculating,
     setIsCalculating,
-    routeInfo,
-    setRouteInfo,
-    routeLegs,
-    setRouteLegs,
-    hotelLegs,
-    setHotelLegs,
+    routeInfoByDay,
+    routeLegsByDay,
+    hotelLegsByDay,
     legsAbortRef,
     draggingId,
     setDraggingId,
@@ -1194,7 +1212,6 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
     confirmTimeRemoval,
     startEditTitle,
     saveTitle,
-    handleCalculateRoute,
     toggleLock,
     handleOptimize,
     handleDropOnDay,
@@ -1232,6 +1249,10 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
         canEditDays={canEditDays}
         onReorderDays={onReorderDays}
         onAddDay={onAddDay}
+        accommodations={accommodations}
+        optimizeFromAccommodation={optimizeFromAccommodation}
+        routeDayIds={routeDayIds}
+        onToggleAllRoutes={onToggleAllRoutes}
       />
 
       {/* Tagesliste */}
@@ -1243,16 +1264,15 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
           const cost = dayTotalCost(day.id, assignments, currency)
           const formattedDate = formatDate(day.date, locale)
           const loc = da.find(a => a.place?.lat && a.place?.lng)
-          // Route tools normally need 2+ stops, but a single located place is still
-          // routable when accommodation optimization can bookend it with a hotel
-          // (hotel → place → hotel, the same line the map draws) — otherwise the tools
-          // vanish on such a day (#1330). Purely additive to the 2+ case.
-          const routeBookends = optimizeFromAccommodation !== false ? getDayBookendHotels(day, days, accommodations) : null
-          const hasRouteBookend = !!(
-            (routeBookends?.morning?.place_lat != null && routeBookends?.morning?.place_lng != null) ||
-            (routeBookends?.evening?.place_lat != null && routeBookends?.evening?.place_lng != null)
-          )
-          const routeToolsRoutable = da.length >= 2 || (loc != null && hasRouteBookend)
+          // Route tools show for 2+ stops, a single located place with a hotel bookend
+          // (#1330), or a transfer day (check out of one hotel, into another) — see
+          // isDayRoutable. Whether this day's route is currently drawn is independent of
+          // selection: each day is toggled on its own.
+          const routeToolsRoutable = isDayRoutable(day, days, assignments, accommodations, optimizeFromAccommodation)
+          const routeActive = routeDayIds.has(day.id)
+          const dayRouteLegs = routeLegsByDay[day.id] || EMPTY_LEGS
+          const dayHotelLegs = hotelLegsByDay[day.id] || EMPTY_HOTEL_LEGS
+          const dayRouteInfo = routeInfoByDay[day.id]
           const isDragTarget = dragOverDayId === day.id
           const merged = mergedItemsMap[day.id] || []
           const dayNoteUi = noteUi[day.id]
@@ -1494,8 +1514,11 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                       handleMergedDrop(day.id, 'note', Number(noteId), lastItem.type, lastItem.data.id, true)
                   }}
                 >
-                  {isSelected && hotelLegs.top && (
-                    <HotelRouteConnector seg={hotelLegs.top.seg} name={hotelLegs.top.name} profile={routeProfile} placement="top" />
+                  {routeActive && dayHotelLegs.transfer && (
+                    <TransferRouteConnector seg={dayHotelLegs.transfer.seg} fromName={dayHotelLegs.transfer.fromName} toName={dayHotelLegs.transfer.toName} profile={routeProfile} />
+                  )}
+                  {routeActive && dayHotelLegs.top && (
+                    <HotelRouteConnector seg={dayHotelLegs.top.seg} name={dayHotelLegs.top.name} profile={routeProfile} placement="top" />
                   )}
                   {merged.length === 0 && !dayNoteUi ? (
                     <div
@@ -1845,7 +1868,7 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                               </button>
                             )}
                           </div>
-                          {routeLegs[assignment.id] && <RouteConnector seg={routeLegs[assignment.id]} profile={routeProfile} />}
+                          {dayRouteLegs[assignment.id] && <RouteConnector seg={dayRouteLegs[assignment.id]} profile={routeProfile} />}
                           </React.Fragment>
                         )
                       }
@@ -2022,7 +2045,7 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                               )
                             })()}
                           </div>
-                          {routeLegs[res.id] && <RouteConnector seg={routeLegs[res.id]} profile={routeProfile} />}
+                          {dayRouteLegs[res.id] && <RouteConnector seg={dayRouteLegs[res.id]} profile={routeProfile} />}
                           </React.Fragment>
                         )
                       }
@@ -2130,8 +2153,8 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                       )
                     })
                   )}
-                  {isSelected && hotelLegs.bottom && (
-                    <HotelRouteConnector seg={hotelLegs.bottom.seg} name={hotelLegs.bottom.name} profile={routeProfile} placement="bottom" />
+                  {routeActive && dayHotelLegs.bottom && (
+                    <HotelRouteConnector seg={dayHotelLegs.bottom.seg} name={dayHotelLegs.bottom.name} profile={routeProfile} placement="bottom" />
                   )}
                   {/* Drop-Zone am Listenende — immer vorhanden als Drop-Target */}
                   <div
@@ -2181,12 +2204,13 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                     <div style={{ padding: '10px 16px 12px', borderTop: '1px solid var(--border-faint)', display: 'flex', flexDirection: 'column', gap: 7 }}>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'stretch' }}>
                         <button
-                          onClick={() => onToggleRoute?.()}
-                          className={routeShown ? 'bg-accent text-accent-text' : 'bg-transparent text-content-secondary'}
+                          onClick={() => onToggleRoute?.(day.id)}
+                          aria-pressed={routeActive}
+                          className={routeActive ? 'bg-accent text-accent-text' : 'bg-transparent text-content-secondary'}
                           style={{
                             flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
                             padding: '6px 0', fontSize: 11, fontWeight: 600, borderRadius: 8,
-                            border: routeShown ? 'none' : '1px solid var(--border-faint)',
+                            border: routeActive ? 'none' : '1px solid var(--border-faint)',
                             cursor: 'pointer', fontFamily: 'inherit',
                           }}
                         >
@@ -2244,11 +2268,11 @@ const DayPlanSidebar = React.memo(function DayPlanSidebar(props: DayPlanSidebarP
                           })}
                         </div>
                       </div>
-                      {isSelected && routeInfo && (
+                      {routeActive && dayRouteInfo && (
                         <div className="text-content-secondary bg-surface-hover" style={{ display: 'flex', justifyContent: 'center', gap: 12, fontSize: 12, borderRadius: 8, padding: '5px 10px' }}>
-                          <span>{routeInfo.distance}</span>
+                          <span>{dayRouteInfo.distance}</span>
                           <span className="text-content-faint">·</span>
-                          <span>{routeInfo.duration}</span>
+                          <span>{dayRouteInfo.duration}</span>
                         </div>
                       )}
                     </div>

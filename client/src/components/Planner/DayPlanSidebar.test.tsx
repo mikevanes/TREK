@@ -104,7 +104,8 @@ function makeDefaultProps(overrides = {}) {
     accommodations: [],
     onReorder: vi.fn(),
     onUpdateDayTitle: vi.fn(),
-    onRouteCalculated: vi.fn(),
+    routeDayIds: new Set<number>(),
+    onToggleRoute: vi.fn(),
     onAssignToDay: vi.fn(),
     onRemoveAssignment: vi.fn(),
     onEditPlace: vi.fn(),
@@ -1780,5 +1781,47 @@ describe('DayPlanSidebar', () => {
     const optimizeBtn = screen.getByRole('button', { name: /optimize/i })
     await user.click(optimizeBtn)
     await waitFor(() => expect(onReorder).toHaveBeenCalledWith(10, expect.any(Array)))
+  })
+
+  // ── Per-day route toggle (independent of selection) ───────────────────────
+
+  it('FE-PLANNER-DAYPLAN-101: Route button toggles the day it belongs to, not the selected day', async () => {
+    const user = userEvent.setup()
+    const onToggleRoute = vi.fn()
+    const places = [
+      buildPlace({ id: 1, name: 'A', lat: 48.85, lng: 2.35 }),
+      buildPlace({ id: 2, name: 'B', lat: 48.86, lng: 2.36 }),
+    ]
+    const day = buildDay({ id: 10, date: '2025-06-01', title: 'Day 1' })
+    const assigns = {
+      '10': [
+        buildAssignment({ id: 1, day_id: 10, order_index: 0, place: places[0] }),
+        buildAssignment({ id: 2, day_id: 10, order_index: 1, place: places[1] }),
+      ],
+    }
+    // selectedDayId is a *different* day — the button must still target day 10.
+    render(<DayPlanSidebar {...makeDefaultProps({
+      days: [day], places, assignments: assigns, selectedDayId: 99, onToggleRoute, showRouteToolsWhenExpanded: true,
+    })} />)
+    await user.click(screen.getByRole('button', { name: 'Route' }))
+    expect(onToggleRoute).toHaveBeenCalledWith(10)
+  })
+
+  it('FE-PLANNER-DAYPLAN-102: transfer day (check out of one hotel, into another) shows route tools', () => {
+    // Day 2 is a pure transfer: no stops, but distinct located morning/evening hotels.
+    const days = [
+      buildDay({ id: 1, day_number: 1, date: '2025-06-01' }),
+      buildDay({ id: 2, day_number: 2, date: '2025-06-02' }),
+      buildDay({ id: 3, day_number: 3, date: '2025-06-03' }),
+    ]
+    const accommodations = [
+      { id: 1, start_day_id: 1, end_day_id: 2, place_lat: 48.86, place_lng: 2.35 },
+      { id: 2, start_day_id: 2, end_day_id: 3, place_lat: 45.76, place_lng: 4.84 },
+    ]
+    render(<DayPlanSidebar {...makeDefaultProps({
+      days, assignments: {}, accommodations: accommodations as any, selectedDayId: 2,
+    })} />)
+    // The route tools footer (Optimize button) appears even with no places on the day.
+    expect(screen.getByRole('button', { name: /optimize/i })).toBeInTheDocument()
   })
 })

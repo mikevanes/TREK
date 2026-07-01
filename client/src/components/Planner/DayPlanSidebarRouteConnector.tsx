@@ -21,6 +21,50 @@ export function RouteConnector({ seg, profile }: { seg: RouteSegment; profile: '
 }
 
 /**
+ * A transfer day's single leg: you check out of one hotel and into another with no
+ * stops in between. Shows the departure hotel, the drive, then the arrival hotel.
+ */
+export function TransferRouteConnector({
+  seg,
+  profile,
+  fromName,
+  toName,
+}: {
+  seg: RouteSegment
+  profile: 'driving' | 'walking'
+  fromName: string
+  toName: string
+}) {
+  const driving = profile === 'driving'
+  const Icon = driving ? Car : Footprints
+  const line = { flex: 1, height: 1, minHeight: 1, alignSelf: 'center', background: 'var(--border-primary)' }
+  const hotelRow = (name: string) => (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '0 14px', minWidth: 0 }}>
+      <Hotel size={12} strokeWidth={1.8} style={{ flexShrink: 0, color: 'var(--text-muted)' }} />
+      <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.2 }}>
+        {name}
+      </span>
+    </div>
+  )
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, padding: '2px 0 6px' }}>
+      {hotelRow(fromName)}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 14px', fontSize: 10.5, color: 'var(--text-faint)', lineHeight: 1.2 }}>
+        <div style={line} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          <Icon size={11} strokeWidth={2} />
+          <span>{seg.durationText ?? (driving ? seg.drivingText : seg.walkingText)}</span>
+          <span style={{ opacity: 0.4 }}>·</span>
+          <span>{seg.distanceText}</span>
+        </div>
+        <div style={line} />
+      </div>
+      {hotelRow(toName)}
+    </div>
+  )
+}
+
+/**
  * The hotel's bookend legs for a day: a two-line connector naming the day's
  * accommodation with the drive to/from it. Rendered above the first place (the
  * morning departure from the hotel) and below the last place (the evening return),

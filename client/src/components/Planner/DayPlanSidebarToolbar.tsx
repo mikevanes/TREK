@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { ChevronsDownUp, ChevronsUpDown, FileDown, Undo2, ArrowUpDown } from 'lucide-react'
+import { ChevronsDownUp, ChevronsUpDown, FileDown, Undo2, ArrowUpDown, Route as RouteIcon } from 'lucide-react'
 import { downloadTripPDF } from '../PDF/TripPDF'
 import { DayReorderPopup } from './DayReorderPopup'
 import Tooltip from '../shared/Tooltip'
 import { useToast } from '../shared/Toast'
-import type { Trip, Day, Place, Category, AssignmentsMap, Reservation, DayNote } from '../../types'
+import { isDayRoutable } from '../../utils/dayOrder'
+import type { Trip, Day, Place, Category, AssignmentsMap, Reservation, DayNote, Accommodation } from '../../types'
 
 interface DayPlanSidebarToolbarProps {
   tripId: number
@@ -32,6 +33,10 @@ interface DayPlanSidebarToolbarProps {
   canEditDays?: boolean
   onReorderDays?: (orderedIds: number[]) => void
   onAddDay?: (position?: number) => void
+  accommodations?: Accommodation[]
+  optimizeFromAccommodation?: boolean
+  routeDayIds?: Set<number>
+  onToggleAllRoutes?: (on: boolean) => void
 }
 
 export function DayPlanSidebarToolbar({
@@ -39,8 +44,12 @@ export function DayPlanSidebarToolbar({
   t, locale, toast, pdfHover, setPdfHover, icsHover, setIcsHover,
   expandedDays, setExpandedDays, onUndo, canUndo, undoHover, setUndoHover, lastActionLabel,
   canEditDays, onReorderDays, onAddDay,
+  accommodations = [], optimizeFromAccommodation, routeDayIds, onToggleAllRoutes,
 }: DayPlanSidebarToolbarProps) {
   const [reorderOpen, setReorderOpen] = useState(false)
+  // Days that have something worth routing — the set the "all routes" toggle targets.
+  const routableDays = days.filter(d => isDayRoutable(d, days, assignments, accommodations, optimizeFromAccommodation))
+  const allRoutesShown = routableDays.length > 0 && routableDays.every(d => routeDayIds?.has(d.id))
   return (
     <div className="border-b border-edge-faint" style={{ padding: '12px 16px', flexShrink: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
@@ -126,6 +135,30 @@ export function DayPlanSidebarToolbar({
             </div>
           )}
         </div>
+        {onToggleAllRoutes && (
+          <Tooltip label={allRoutesShown ? t('dayplan.allRoutesHide') : t('dayplan.allRoutes')} placement="bottom">
+            <button
+              onClick={() => onToggleAllRoutes(!allRoutesShown)}
+              disabled={routableDays.length === 0}
+              aria-label={allRoutesShown ? t('dayplan.allRoutesHide') : t('dayplan.allRoutes')}
+              aria-pressed={allRoutesShown}
+              className={allRoutesShown ? 'bg-accent text-accent-text' : ''}
+              style={{
+                flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                width: 30, height: 30, borderRadius: 8,
+                border: allRoutesShown ? 'none' : '1px solid var(--border-primary)',
+                background: allRoutesShown ? undefined : 'none',
+                color: allRoutesShown ? undefined : (routableDays.length === 0 ? 'var(--border-primary)' : 'var(--text-primary)'),
+                cursor: routableDays.length === 0 ? 'default' : 'pointer', fontFamily: 'inherit', padding: 0,
+                transition: 'color 0.15s, border-color 0.15s, background 0.15s',
+              }}
+              onMouseEnter={e => { if (!allRoutesShown && routableDays.length > 0) e.currentTarget.style.background = 'var(--bg-hover)' }}
+              onMouseLeave={e => { if (!allRoutesShown) e.currentTarget.style.background = 'transparent' }}
+            >
+              <RouteIcon size={14} strokeWidth={2} />
+            </button>
+          </Tooltip>
+        )}
         {(() => {
           const allExpanded = days.length > 0 && days.every(d => expandedDays.has(d.id))
           const label = allExpanded ? t('dayplan.collapseAll') : t('dayplan.expandAll')

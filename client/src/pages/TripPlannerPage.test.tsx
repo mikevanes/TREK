@@ -994,11 +994,11 @@ describe('TripPlannerPage', () => {
     });
   });
 
-  describe('FE-PAGE-PLANNER-034: onRouteCalculated covers route state setters', () => {
-    it('calls onRouteCalculated with route data and null to cover both branches', async () => {
+  describe('FE-PAGE-PLANNER-034: per-day route toggles drive routeDayIds', () => {
+    it('toggles a single day and all routes without selecting a day', async () => {
       vi.useFakeTimers();
 
-      seedTripStore({ id: 42 });
+      const { day } = seedTripStore({ id: 42 });
 
       renderPlannerPage(42);
 
@@ -1010,18 +1010,30 @@ describe('TripPlannerPage', () => {
         expect(screen.getByTestId('day-plan-sidebar')).toBeInTheDocument();
       });
 
-      await act(async () => {
-        capturedDayPlanSidebarProps.current.onRouteCalculated?.({
-          coordinates: [[1, 2], [3, 4]],
-          distanceText: '1 km',
-          durationText: '10 min',
-          walkingText: '15 min',
-          drivingText: '5 min',
-        });
-      });
+      // Route state starts empty and is independent of the selected day.
+      expect(capturedDayPlanSidebarProps.current.routeDayIds?.has(day.id)).toBe(false);
 
       await act(async () => {
-        capturedDayPlanSidebarProps.current.onRouteCalculated?.(null);
+        capturedDayPlanSidebarProps.current.onToggleRoute?.(day.id);
+      });
+      await waitFor(() => {
+        expect(capturedDayPlanSidebarProps.current.routeDayIds?.has(day.id)).toBe(true);
+      });
+
+      // Toggling off clears just that day.
+      await act(async () => {
+        capturedDayPlanSidebarProps.current.onToggleRoute?.(day.id);
+      });
+      await waitFor(() => {
+        expect(capturedDayPlanSidebarProps.current.routeDayIds?.has(day.id)).toBe(false);
+      });
+
+      // "All routes" clears the set when passed false.
+      await act(async () => {
+        capturedDayPlanSidebarProps.current.onToggleAllRoutes?.(false);
+      });
+      await waitFor(() => {
+        expect(capturedDayPlanSidebarProps.current.routeDayIds?.size).toBe(0);
       });
     });
   });
