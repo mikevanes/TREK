@@ -25,6 +25,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': '{n}日目',
   'dayplan.calculating': '計算中...',
   'dayplan.route': 'ルート',
+  'dayplan.allRoutes': 'すべてのルートを表示',
+  'dayplan.allRoutesHide': 'すべてのルートを非表示',
   'dayplan.optimize': '最適化',
   'dayplan.optimized': 'ルートを最適化しました',
   'dayplan.routeError': 'ルートの計算に失敗しました',

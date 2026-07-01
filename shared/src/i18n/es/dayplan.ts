@@ -14,6 +14,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': 'Día {n}',
   'dayplan.calculating': 'Calculando...',
   'dayplan.route': 'Ruta',
+  'dayplan.allRoutes': 'Mostrar todas las rutas',
+  'dayplan.allRoutesHide': 'Ocultar todas las rutas',
   'dayplan.optimize': 'Optimizar',
   'dayplan.optimized': 'Ruta optimizada',
   'dayplan.routeError': 'No se pudo calcular la ruta',

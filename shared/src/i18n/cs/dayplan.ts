@@ -14,6 +14,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': 'Den {n}',
   'dayplan.calculating': 'Počítání...',
   'dayplan.route': 'Trasa',
+  'dayplan.allRoutes': 'Zobrazit všechny trasy',
+  'dayplan.allRoutesHide': 'Skrýt všechny trasy',
   'dayplan.optimize': 'Optimalizovat',
   'dayplan.optimized': 'Trasa optimalizována',
   'dayplan.routeError': 'Nepodařilo se vypočítat trasu',

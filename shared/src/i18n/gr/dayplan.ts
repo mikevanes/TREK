@@ -25,6 +25,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': 'Ημέρα {n}',
   'dayplan.calculating': 'Υπολογισμός...',
   'dayplan.route': 'Διαδρομή',
+  'dayplan.allRoutes': 'Εμφάνιση όλων των διαδρομών',
+  'dayplan.allRoutesHide': 'Απόκρυψη όλων των διαδρομών',
   'dayplan.optimize': 'Βελτιστοποίηση',
   'dayplan.optimized': 'Η διαδρομή βελτιστοποιήθηκε',
   'dayplan.routeError': 'Αποτυχία υπολογισμού διαδρομής',

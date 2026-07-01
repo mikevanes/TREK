@@ -14,6 +14,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': '第 {n} 天',
   'dayplan.calculating': '计算中...',
   'dayplan.route': '路线',
+  'dayplan.allRoutes': '显示所有路线',
+  'dayplan.allRoutesHide': '隐藏所有路线',
   'dayplan.optimize': '优化',
   'dayplan.optimized': '路线已优化',
   'dayplan.routeError': '路线计算失败',

@@ -23,6 +23,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': 'Hari {n}',
   'dayplan.calculating': 'Menghitung...',
   'dayplan.route': 'Rute',
+  'dayplan.allRoutes': 'Tampilkan semua rute',
+  'dayplan.allRoutesHide': 'Sembunyikan semua rute',
   'dayplan.optimize': 'Optimalkan',
   'dayplan.optimized': 'Rute dioptimalkan',
   'dayplan.routeError': 'Gagal menghitung rute',

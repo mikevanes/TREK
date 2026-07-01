@@ -22,6 +22,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': 'اليوم {n}',
   'dayplan.calculating': 'جارٍ الحساب...',
   'dayplan.route': 'المسار',
+  'dayplan.allRoutes': 'إظهار كل المسارات',
+  'dayplan.allRoutesHide': 'إخفاء كل المسارات',
   'dayplan.optimize': 'تحسين',
   'dayplan.optimized': 'تم تحسين المسار',
   'dayplan.routeError': 'فشل حساب المسار',

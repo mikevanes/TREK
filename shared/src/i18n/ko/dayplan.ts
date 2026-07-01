@@ -25,6 +25,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': '{n}일차',
   'dayplan.calculating': '계산 중...',
   'dayplan.route': '경로',
+  'dayplan.allRoutes': '모든 경로 표시',
+  'dayplan.allRoutesHide': '모든 경로 숨기기',
   'dayplan.optimize': '최적화',
   'dayplan.optimized': '경로가 최적화되었습니다',
   'dayplan.routeError': '경로 계산 실패',

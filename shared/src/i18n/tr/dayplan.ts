@@ -25,6 +25,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': '{n}. gün',
   'dayplan.calculating': 'Hesaplanıyor...',
   'dayplan.route': 'Rota',
+  'dayplan.allRoutes': 'Tüm rotaları göster',
+  'dayplan.allRoutesHide': 'Tüm rotaları gizle',
   'dayplan.optimize': 'Optimize et',
   'dayplan.optimized': 'Rota optimize edildi',
   'dayplan.routeError': 'Rota hesaplanamadı',

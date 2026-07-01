@@ -14,6 +14,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': '{n}. nap',
   'dayplan.calculating': 'Számítás...',
   'dayplan.route': 'Útvonal',
+  'dayplan.allRoutes': 'Összes útvonal megjelenítése',
+  'dayplan.allRoutesHide': 'Összes útvonal elrejtése',
   'dayplan.optimize': 'Optimalizálás',
   'dayplan.optimized': 'Útvonal optimalizálva',
   'dayplan.routeError': 'Nem sikerült kiszámítani az útvonalat',

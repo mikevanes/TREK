@@ -25,6 +25,8 @@ const dayplan: TranslationStrings = {
   'dayplan.dayN': 'Dag {n}',
   'dayplan.calculating': 'Beräknar...',
   'dayplan.route': 'Rutt',
+  'dayplan.allRoutes': 'Visa alla rutter',
+  'dayplan.allRoutesHide': 'Dölj alla rutter',
   'dayplan.optimize': 'Optimera',
   'dayplan.optimized': 'Rutt optimerad',
   'dayplan.routeError': 'Det gick inte att beräkna rutten',
