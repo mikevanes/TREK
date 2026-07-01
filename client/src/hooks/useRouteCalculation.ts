@@ -5,20 +5,22 @@ import { calculateRouteWithLegs, withHotelBookends } from '../components/Map/Rou
 import { getTransportRouteEndpoints } from '../utils/dayMerge'
 import { getDayBookendHotels } from '../utils/dayOrder'
 import type { TripStoreState } from '../store/tripStore'
-import type { RouteSegment, RouteResult, Accommodation } from '../types'
+import type { RouteSegment, Accommodation } from '../types'
 
 const TRANSPORT_TYPES = ['flight', 'train', 'bus', 'car', 'taxi', 'bicycle', 'cruise', 'ferry', 'transport_other']
 
 const NO_ACCOMMODATIONS: Accommodation[] = []
+const NO_DAYS: Set<number> = new Set()
 
 /**
- * Manages route calculation state for a selected day. Extracts geo-coded waypoints from
- * day assignments, draws a straight-line route immediately, then upgrades it to real OSRM
- * road geometry with per-segment durations. Aborts in-flight requests when the day changes.
+ * Manages route calculation state for the set of days the user has toggled "show route"
+ * on. For each active day it extracts geo-coded waypoints, draws straight-line runs
+ * immediately for snappiness, then upgrades them to real OSRM road geometry. All active
+ * days' polylines are aggregated into a single `route` the map renders. Aborts in-flight
+ * requests when the active set or any active day's assignments change.
  */
-export function useRouteCalculation(tripStore: TripStoreState, selectedDayId: number | null, enabled: boolean = true, profile: 'driving' | 'walking' | 'cycling' = 'driving', accommodations: Accommodation[] = NO_ACCOMMODATIONS) {
+export function useRouteCalculation(tripStore: TripStoreState, routeDayIds: Set<number> = NO_DAYS, profile: 'driving' | 'walking' | 'cycling' = 'driving', accommodations: Accommodation[] = NO_ACCOMMODATIONS) {
   const [route, setRoute] = useState<[number, number][][] | null>(null)
-  const [routeInfo, setRouteInfo] = useState<RouteResult | null>(null)
   const [routeSegments, setRouteSegments] = useState<RouteSegment[]>([])
   const routeAbortRef = useRef<AbortController | null>(null)
   const reservationsForSignature = useTripStore((s) => s.reservations)
@@ -29,12 +31,10 @@ export function useRouteCalculation(tripStore: TripStoreState, selectedDayId: nu
   // refresh instead of showing stale cached text (#1300).
   const distanceUnit = useSettingsStore((s) => s.settings.distance_unit)
 
-  const updateRouteForDay = useCallback(async (dayId: number | null) => {
-    if (routeAbortRef.current) routeAbortRef.current.abort()
-    // Route is manual: only compute when explicitly enabled (the "show route" toggle).
-    if (!dayId || !enabled) { setRoute(null); setRouteSegments([]); return }
-    // Read directly from store (not a render-phase ref) so callers after optimistic
-    // updates or non-optimistic deletes always see the latest assignments.
+  // Pure geometry pipeline for a single day: builds the driving runs (with hotel
+  // bookends) that should be drawn for the day. Reads the store directly so callers
+  // after optimistic updates always see the latest assignments.
+  const buildDayRuns = useCallback((dayId: number): { lat: number; lng: number }[][] => {
     const currentAssignments = useTripStore.getState().assignments || {}
     const da = (currentAssignments[String(dayId)] || []).slice().sort((a, b) => a.order_index - b.order_index)
     const allReservations = useTripStore.getState().reservations || []
@@ -148,21 +148,28 @@ export function useRouteCalculation(tripStore: TripStoreState, selectedDayId: nu
       if (m && e && (m.lat !== e.lat || m.lng !== e.lng)) runsWithHotel.push([m, e])
     }
 
-    const straightLines = (): [number, number][][] =>
-      runsWithHotel.map(r => r.map(p => [p.lat, p.lng] as [number, number]))
+    return runsWithHotel
+  }, [accommodations, optimizeFromAccommodation])
 
-    if (runsWithHotel.length === 0) { setRoute(null); setRouteSegments([]); return }
+  // Recompute the aggregated route for every day in the active set. Draws straight
+  // lines immediately, then upgrades each run to OSRM road geometry.
+  const refreshRoutes = useCallback(async () => {
+    if (routeAbortRef.current) routeAbortRef.current.abort()
+    const dayIds = [...routeDayIds]
+    if (dayIds.length === 0) { setRoute(null); setRouteSegments([]); return }
 
-    // Draw straight lines immediately for snappiness, then upgrade to the real
-    // OSRM road geometry.
-    setRoute(straightLines())
+    // Per-day runs, drawn as straight lines up front for snappiness.
+    const perDayRuns = dayIds.map(id => buildDayRuns(id))
+    const allRuns = perDayRuns.flat()
+    if (allRuns.length === 0) { setRoute(null); setRouteSegments([]); return }
+    setRoute(allRuns.map(r => r.map(p => [p.lat, p.lng] as [number, number])))
 
     const controller = new AbortController()
     routeAbortRef.current = controller
     try {
       const polylines: [number, number][][] = []
       const allLegs: RouteSegment[] = []
-      for (const run of runsWithHotel) {
+      for (const run of allRuns) {
         try {
           const r = await calculateRouteWithLegs(run, { signal: controller.signal, profile })
           polylines.push(r.coordinates.length >= 2 ? r.coordinates : run.map(p => [p.lat, p.lng] as [number, number]))
@@ -175,34 +182,38 @@ export function useRouteCalculation(tripStore: TripStoreState, selectedDayId: nu
       }
       if (!controller.signal.aborted) { setRoute(polylines); setRouteSegments(allLegs) }
     } catch (err: unknown) {
-      // Aborted (day changed) — newer call owns the state. Anything else: keep straight lines.
+      // Aborted (active set changed) — newer call owns the state. Anything else: keep straight lines.
       if (!(err instanceof Error) || err.name !== 'AbortError') setRouteSegments([])
     }
-  }, [enabled, profile, accommodations, optimizeFromAccommodation, distanceUnit])
+  }, [routeDayIds, buildDayRuns, profile])
 
-  // Stable signature for transport reservations on the selected day — changes when a transport
-  // is added, removed, or repositioned, ensuring route recalc fires even on transport-only reorders.
+  // Stable signature for transport reservations across the active days — changes when a
+  // transport is added, removed, or repositioned on any active day, so the route recalcs
+  // even on transport-only reorders.
+  const routeDayKey = useMemo(() => [...routeDayIds].sort((a, b) => a - b).join(','), [routeDayIds])
   const transportSignature = useMemo(() => {
-    if (!selectedDayId) return ''
+    if (routeDayIds.size === 0) return ''
+    const ids = [...routeDayIds]
     return reservationsForSignature
       .filter(r => TRANSPORT_TYPES.includes(r.type))
       .map(r => {
-        const pos = r.day_positions?.[selectedDayId] ?? r.day_positions?.[String(selectedDayId)] ?? r.day_plan_position
+        const pos = ids.map(d => r.day_positions?.[d] ?? r.day_positions?.[String(d)] ?? r.day_plan_position ?? '').join('/')
         // Include endpoints so adding/moving a departure/arrival location re-routes.
         const eps = (r.endpoints || []).map(e => `${e.role}@${e.lat ?? ''},${e.lng ?? ''}`).join(';')
-        return `${r.id}:${r.day_id ?? ''}:${r.end_day_id ?? ''}:${r.reservation_time ?? ''}:${pos ?? ''}:${eps}`
+        return `${r.id}:${r.day_id ?? ''}:${r.end_day_id ?? ''}:${r.reservation_time ?? ''}:${pos}:${eps}`
       })
       .sort()
       .join('|')
-  }, [reservationsForSignature, selectedDayId])
-
-  // Recalculate when assignments or transport positions for the SELECTED day change
-  const selectedDayAssignments = selectedDayId ? tripStore.assignments?.[String(selectedDayId)] : null
-  useEffect(() => {
-    if (!selectedDayId) { setRoute(null); setRouteSegments([]); return }
-    updateRouteForDay(selectedDayId)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDayId, selectedDayAssignments, transportSignature, enabled, profile, accommodations, optimizeFromAccommodation, distanceUnit])
+  }, [reservationsForSignature, routeDayKey])
 
-  return { route, routeSegments, routeInfo, setRoute, setRouteInfo, updateRouteForDay }
+  // Recalculate when the active set or any active day's assignments / transport positions change.
+  const assignments = tripStore.assignments
+  useEffect(() => {
+    if (routeDayIds.size === 0) { setRoute(null); setRouteSegments([]); return }
+    refreshRoutes()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeDayKey, assignments, transportSignature, profile, accommodations, optimizeFromAccommodation, distanceUnit])
+
+  return { route, routeSegments, setRoute, refreshRoutes }
 }

@@ -1,7 +1,39 @@
-import type { Day, Accommodation, RouteAnchors } from '../types'
+import type { Day, Accommodation, RouteAnchors, AssignmentsMap } from '../types'
 
 export const getDayOrder = (day: Day, days: Day[]): number =>
   day.day_number ?? days.indexOf(day)
+
+// Whether a day has something worth drawing a route for. Mirrors the sidebar's
+// route-tools gate and is shared by the per-day render gate, the "all routes"
+// toggle and setAllRoutesShown so all three agree on which days are routable:
+//  - 2+ planned stops, or
+//  - a single located place bookended by a located hotel (#1330), or
+//  - a transfer day: you check out of one located hotel and into a different
+//    located hotel, so a hotel A → hotel B leg exists even with no stops.
+export const isDayRoutable = (
+  day: Day,
+  days: Day[],
+  assignments: AssignmentsMap,
+  accommodations: Accommodation[],
+  optimizeFromAccommodation?: boolean,
+): boolean => {
+  const da = assignments[String(day.id)] || []
+  if (da.length >= 2) return true
+  if (optimizeFromAccommodation === false) return false
+  const loc = da.find(a => a.place?.lat != null && a.place?.lng != null)
+  const bookends = getDayBookendHotels(day, days, accommodations)
+  const morningLoc = bookends.morning?.place_lat != null && bookends.morning?.place_lng != null
+  const eveningLoc = bookends.evening?.place_lat != null && bookends.evening?.place_lng != null
+  // Single located place with a hotel bookend (hotel → place → hotel).
+  if (loc && (morningLoc || eveningLoc)) return true
+  // Transfer day: distinct located morning/evening hotels → draw A → B.
+  if (
+    morningLoc && eveningLoc && bookends.morning && bookends.evening &&
+    (bookends.morning.place_lat !== bookends.evening.place_lat ||
+      bookends.morning.place_lng !== bookends.evening.place_lng)
+  ) return true
+  return false
+}
 
 // The two hotels that bookend a day: the one you woke up in (morning) and the one you sleep in
 // tonight (evening). On a transfer day these differ; on any other day both are the single hotel.

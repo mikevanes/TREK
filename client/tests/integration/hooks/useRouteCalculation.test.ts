@@ -62,7 +62,7 @@ describe('useRouteCalculation', () => {
   it('FE-HOOK-ROUTE-001: with no selectedDayId, route is null', () => {
     const store = buildMockStore({});
     const { result } = renderHook(() =>
-      useRouteCalculation(store as TripStoreState, null)
+      useRouteCalculation(store as TripStoreState, new Set<number>())
     );
     expect(result.current.route).toBeNull();
   });
@@ -73,7 +73,7 @@ describe('useRouteCalculation', () => {
     const store = buildMockStore({ '5': [assignment] });
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store as TripStoreState, 5)
+      useRouteCalculation(store as TripStoreState, new Set([5]))
     );
 
     await act(async () => {});
@@ -88,7 +88,7 @@ describe('useRouteCalculation', () => {
     const store = buildMockStore({ '5': [a1, a2] });
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store as TripStoreState, 5)
+      useRouteCalculation(store as TripStoreState, new Set([5]))
     );
 
     await act(async () => {});
@@ -106,7 +106,7 @@ describe('useRouteCalculation', () => {
     const store = buildMockStore({ '5': [a1, a2] });
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store as TripStoreState, 5)
+      useRouteCalculation(store as TripStoreState, new Set([5]))
     );
 
     await act(async () => {});
@@ -124,7 +124,7 @@ describe('useRouteCalculation', () => {
     const store = buildMockStore({ '5': [a1, a2] });
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store as TripStoreState, 5)
+      useRouteCalculation(store as TripStoreState, new Set([5]))
     );
 
     await act(async () => {});
@@ -143,7 +143,7 @@ describe('useRouteCalculation', () => {
     const store = buildMockStore({ '5': [a1, a2] });
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store as TripStoreState, 5)
+      useRouteCalculation(store as TripStoreState, new Set([5]))
     );
 
     await act(async () => {});
@@ -172,7 +172,7 @@ describe('useRouteCalculation', () => {
     const store1 = buildMockStore({ '5': [a1, a2], '6': [a1, a2] });
 
     const { rerender } = renderHook(
-      ({ dayId }: { dayId: number }) => useRouteCalculation(store1 as TripStoreState, dayId),
+      ({ dayId }: { dayId: number }) => useRouteCalculation(store1 as TripStoreState, new Set([dayId])),
       { initialProps: { dayId: 5 } }
     );
 
@@ -202,7 +202,7 @@ describe('useRouteCalculation', () => {
     const store = buildMockStore({ '5': [a1, a2] });
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store as TripStoreState, 5)
+      useRouteCalculation(store as TripStoreState, new Set([5]))
     );
 
     await act(async () => {});
@@ -221,7 +221,7 @@ describe('useRouteCalculation', () => {
     const store = buildMockStore({ '5': [a1, a2] });
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store as TripStoreState, 5)
+      useRouteCalculation(store as TripStoreState, new Set([5]))
     );
 
     await act(async () => {});
@@ -236,7 +236,7 @@ describe('useRouteCalculation', () => {
     const store = buildMockStore({ '5': [a1, a2] });
 
     const { result, rerender } = renderHook(
-      ({ dayId }: { dayId: number | null }) => useRouteCalculation(store as TripStoreState, dayId),
+      ({ dayId }: { dayId: number | null }) => useRouteCalculation(store as TripStoreState, new Set(dayId == null ? [] : [dayId])),
       { initialProps: { dayId: 5 as number | null } }
     );
 
@@ -281,7 +281,7 @@ describe('useRouteCalculation', () => {
     } as any);
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store, 1, true, 'driving', accommodations as any)
+      useRouteCalculation(store, new Set([1]), 'driving', accommodations as any)
     );
 
     await act(async () => {});
@@ -312,7 +312,7 @@ describe('useRouteCalculation', () => {
     } as any);
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store, 1, true, 'driving', accommodations as any)
+      useRouteCalculation(store, new Set([1]), 'driving', accommodations as any)
     );
 
     await act(async () => {});
@@ -339,7 +339,7 @@ describe('useRouteCalculation', () => {
     } as any);
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store, 2, true, 'driving', accommodations as any)
+      useRouteCalculation(store, new Set([2]), 'driving', accommodations as any)
     );
 
     await act(async () => {});
@@ -363,7 +363,7 @@ describe('useRouteCalculation', () => {
     } as any);
 
     const { result } = renderHook(() =>
-      useRouteCalculation(store, 2, true, 'driving', accommodations as any)
+      useRouteCalculation(store, new Set([2]), 'driving', accommodations as any)
     );
 
     await act(async () => {});
@@ -371,13 +371,13 @@ describe('useRouteCalculation', () => {
     expect(result.current.route).toBeNull();
   });
 
-  it('FE-HOOK-ROUTE-012: setRoute and setRouteInfo are exposed', () => {
+  it('FE-HOOK-ROUTE-012: setRoute and refreshRoutes are exposed', () => {
     const store = buildMockStore({});
     const { result } = renderHook(() =>
-      useRouteCalculation(store as TripStoreState, null)
+      useRouteCalculation(store as TripStoreState, new Set<number>())
     );
     expect(result.current.setRoute).toBeTypeOf('function');
-    expect(result.current.setRouteInfo).toBeTypeOf('function');
+    expect(result.current.refreshRoutes).toBeTypeOf('function');
   });
 
   it('FE-HOOK-ROUTE-013: route recalculates when assignments change via store update', async () => {
@@ -390,7 +390,7 @@ describe('useRouteCalculation', () => {
     let storeData = buildMockStore({ '5': [a1, a2] });
 
     const { result, rerender } = renderHook(() =>
-      useRouteCalculation(storeData as TripStoreState, 5)
+      useRouteCalculation(storeData as TripStoreState, new Set([5]))
     );
 
     await act(async () => {});
@@ -412,6 +412,30 @@ describe('useRouteCalculation', () => {
 
     expect(result.current.route).toEqual([
       [[p1.lat, p1.lng], [p2.lat, p2.lng], [p3.lat, p3.lng]],
+    ]);
+  });
+
+  it('FE-HOOK-ROUTE-018: aggregates polylines for every day in the active set', async () => {
+    const p1 = buildPlace({ lat: 10, lng: 10 });
+    const p2 = buildPlace({ lat: 20, lng: 20 });
+    const p3 = buildPlace({ lat: 30, lng: 30 });
+    const p4 = buildPlace({ lat: 40, lng: 40 });
+    const d5a = buildAssignment({ day_id: 5, order_index: 0, place: p1 });
+    const d5b = buildAssignment({ day_id: 5, order_index: 1, place: p2 });
+    const d6a = buildAssignment({ day_id: 6, order_index: 0, place: p3 });
+    const d6b = buildAssignment({ day_id: 6, order_index: 1, place: p4 });
+    const store = buildMockStore({ '5': [d5a, d5b], '6': [d6a, d6b] });
+
+    const { result } = renderHook(() =>
+      useRouteCalculation(store as TripStoreState, new Set([5, 6]))
+    );
+
+    await act(async () => {});
+
+    // Both days' runs are drawn together (one run per day).
+    expect(result.current.route).toEqual([
+      [[p1.lat, p1.lng], [p2.lat, p2.lng]],
+      [[p3.lat, p3.lng], [p4.lat, p4.lng]],
     ]);
   });
 });
